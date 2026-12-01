@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로렌츠 나비</title>
+<style>
+html,body{margin:0;height:100%;background:#0d1020;color:#e8eaf6;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh}
+header{padding:10px 14px}
+h1{font-size:17px;margin:0 0 4px}
+canvas{flex:1;width:100%;min-height:0;touch-action:none;display:block}
+footer{padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font:inherit;padding:9px 14px;border-radius:8px;border:1px solid #4a5080;background:#1b2040;color:inherit}
+label{display:flex;gap:8px;align-items:center;flex:1;min-width:170px}
+input{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<header>
+<h1>로렌츠 나비 🦋</h1>
+<div><span style="color:#5cc8ff">● x₀=1</span> &nbsp; <span style="color:#ffb454">● x₀=-15</span> &nbsp; <span id="info"></span></div>
+</header>
+<canvas id="c" aria-label="로렌츠 어트랙터. 드래그해서 회전"></canvas>
+<footer>
+<button id="sense">센서 켜기</button>
+<button id="zero">영점</button>
+<button id="play">일시정지</button>
+<button id="reset">처음부터</button>
+<label>ρ <input id="rho" type="range" min="0" max="45" step="0.5" value="28"><span id="rv">28</span></label>
+<div id="st">센서 켜기를 눌러줘</div>
+</footer>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);
+const DT=0.005,N=8000;
+let rho=28,a,b,ta,tb,t,yaw=-0.7,pitch=0.25,playing=true,drag=null;
+function f([x,y,z]){return[10*(y-x),x*(rho-z)-y,x*y-8/3*z]}
+function rk4(s){
+  const add=(p,k,h)=>p.map((v,i)=>v+k[i]*h);
+  const k1=f(s),k2=f(add(s,k1,DT/2)),k3=f(add(s,k2,DT/2)),k4=f(add(s,k3,DT));
+  return s.map((v,i)=>v+DT/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+}
+function reset(){a=[1,1,1];b=[-15,1,1];ta=[a];tb=[b];t=0}
+function step(){
+  for(let i=0;i<6;i++){a=rk4(a);b=rk4(b);ta.push(a);tb.push(b);t+=DT}
+  while(ta.length>N){ta.shift();tb.shift()}
+}
+function draw(){
+  const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+  g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
+  const s=Math.min(w,h)/65,c=Math.cos(yaw),n=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const pr=([x,y,z])=>{const u=x*c-y*n,v=x*n+y*c,q=z-25;return[w/2+u*s,h/2-(q*cp+v*sp)*s]};
+  for(const[tr,col]of[[ta,'#5cc8ff'],[tb,'#ffb454']]){
+    g.beginPath();tr.forEach((p,i)=>{const[X,Y]=pr(p);i?g.lineTo(X,Y):g.moveTo(X,Y)});
+    g.strokeStyle=col;g.globalAlpha=0.65;g.lineWidth=1;g.stroke();
+    const[X,Y]=pr(tr[tr.length-1]);g.globalAlpha=1;g.fillStyle=col;g.beginPath();g.arc(X,Y,4,0,7);g.fill();
+  }
+  $('info').textContent='t='+t.toFixed(1)+' · 거리 '+Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]).toFixed(3);
+}
+function loop(){if(playing)step();draw();requestAnimationFrame(loop)}
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*0.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-drag[1])*0.01));drag=[e.clientX,e.clientY]};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'일시정지':'재생'};
+$('reset').onclick=reset;
+$('rho').oninput=e=>{rho=+e.target.value;$('rv').textContent=rho;reset()};
+
+let base=null,last=null,shake=0,on=false,got=false,ac,osc;
+function motion(e){
+  const q=e.accelerationIncludingGravity;
+  if(!q||q.x===null)return;
+  const v=[q.x,q.y,q.z];got=true;
+  if(!base)base=v;
+  const dist=(p,r)=>Math.hypot(p[0]-r[0],p[1]-r[1],p[2]-r[2]);
+  shake=0.92*shake+0.08*(last?dist(v,last):0);
+  last=v;
+  const power=Math.min(1,dist(v,base)/4+shake/1.5);
+  rho=Math.round((14+26*power)*2)/2;
+  $('rho').value=rho;$('rv').textContent=rho;
+  if(osc)osc.frequency.value=150+600*power;
+  $('st').textContent='센서 작동 중 · 세기 '+Math.round(power*100)+'%';
+}
+$('sense').onclick=async()=>{
+  if(on)return;
+  try{
+    if(!window.DeviceMotionEvent)throw 0;
+    if(DeviceMotionEvent.requestPermission&&await DeviceMotionEvent.requestPermission()!=='granted')throw 0;
+  }catch(e){$('st').textContent='센서를 쓸 수 없어 (권한/브라우저 확인)';return}
+  on=true;addEventListener('devicemotion',motion);
+  try{ac=new AudioContext();osc=ac.createOscillator();const vol=ac.createGain();vol.gain.value=0.08;osc.frequency.value=150;osc.connect(vol).connect(ac.destination);osc.start()}catch(e){}
+  try{await navigator.wakeLock.request('screen')}catch(e){}
+  setTimeout(()=>{if(!got)$('st').textContent='센서 값이 안 들어와 (https 주소에서 열어줘)'},1500);
+};
+$('zero').onclick=()=>{$('st').textContent='3초 뒤 영점 잡을게, 편하게 앉아';setTimeout(()=>base=last,3000)};
+reset();loop();
+</script>
+</body>
+</html>
